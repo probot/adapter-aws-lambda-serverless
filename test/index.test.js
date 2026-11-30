@@ -1,6 +1,7 @@
 import path from "node:path";
 import { readFileSync } from "node:fs";
 import { createHmac } from "node:crypto";
+import { jest } from "@jest/globals";
 import fetchMock from "fetch-mock";
 
 import { createLambdaFunction, Probot, ProbotOctokit } from "../index.js";
@@ -156,6 +157,95 @@ describe("@probot/adapter-aws-lambda-serverless", () => {
     await fn(event, context);
 
     expect(wasCommentCreated()).toBe(true);
+  });
+
+  test.each([
+    [
+      { "X-GitHub-Event": "push", "X-Hub-Signature-256": signature },
+      "X-GitHub-Delivery",
+    ],
+    [
+      { "X-GitHub-Delivery": "eventid123", "X-Hub-Signature": signature },
+      "X-GitHub-Event",
+    ],
+    [
+      { "X-GitHub-Delivery": "eventid123", "X-GitHub-Event": "push" },
+      "X-Hub-Signature-256 or X-Hub-Signature",
+    ],
+    [
+      {
+        "X-GitHub-Delivery": "",
+        "X-GitHub-Event": "push",
+        "X-Hub-Signature-256": signature,
+      },
+      "X-GitHub-Delivery",
+    ],
+    [
+      undefined,
+      "X-GitHub-Delivery, X-GitHub-Event, X-Hub-Signature-256 or X-Hub-Signature",
+    ],
+    [
+      null,
+      "X-GitHub-Delivery, X-GitHub-Event, X-Hub-Signature-256 or X-Hub-Signature",
+    ],
+  ])(
+    "returns a helpful error for missing headers (%s)",
+    async (headers, missing) => {
+      const verifyAndReceive = jest.spyOn(probot.webhooks, "verifyAndReceive");
+      const fn = createLambdaFunction(app, { probot });
+
+      const response = await fn({ headers, body: payload }, {});
+
+      expect(response.statusCode).toBe(400);
+      expect(response.headers).toEqual({ "Content-Type": "application/json" });
+      expect(JSON.parse(response.body)).toEqual({
+        error: `Missing required headers: ${missing}`,
+        documentation_url:
+          "https://docs.aws.amazon.com/lambda/latest/dg/monitoring-cloudwatchlogs.html",
+      });
+      expect(verifyAndReceive).not.toHaveBeenCalled();
+    },
+  );
+
+  test("accepts the SHA-256 signature header and prefers it over the legacy header", async () => {
+    const verifyAndReceive = jest.spyOn(probot.webhooks, "verifyAndReceive");
+    const fn = createLambdaFunction(() => {}, { probot });
+
+    const response = await fn(
+      {
+        headers: {
+          "X-GitHub-Delivery": "eventid123",
+          "X-GitHub-Event": "push",
+          "X-Hub-Signature-256": signature,
+          "X-Hub-Signature": "invalid",
+        },
+        body: payload,
+      },
+      {},
+    );
+
+    expect(response.statusCode).toBe(200);
+    expect(verifyAndReceive).toHaveBeenCalledWith(
+      expect.objectContaining({ signature }),
+    );
+  });
+
+  test("still rejects an invalid signature", async () => {
+    const fn = createLambdaFunction(() => {}, { probot });
+
+    await expect(
+      fn(
+        {
+          headers: {
+            "X-GitHub-Delivery": "eventid123",
+            "X-GitHub-Event": "push",
+            "X-Hub-Signature-256": "sha256=invalid",
+          },
+          body: payload,
+        },
+        {},
+      ),
+    ).rejects.toThrow();
   });
 
   test("waits for application loading and only loads once", async () => {
