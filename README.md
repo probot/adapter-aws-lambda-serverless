@@ -74,8 +74,8 @@ $ SECRET=the_webhook_secret
 $ TMP_DATA_FILE=/tmp/smoke.data
 
 $ echo -n "{\"action\":\"test\"}" > $TMP_DATA_FILE
-$ SIGN=$(openssl dgst -sha1 -hmac $SECRET $TMP_DATA_FILE | cut -d" " -f2)
-$ curl --request POST --header "X-Hub-Signature: sha1=$SIGN" --header "X-Github-Event: test" --header "X-GitHub-Delivery: fake" --data-binary "@$TMP_DATA_FILE" $LAMBDA_URL
+$ SIGN=$(openssl dgst -sha256 -hmac $SECRET $TMP_DATA_FILE | cut -d" " -f2)
+$ curl --request POST --header "X-Hub-Signature-256: sha256=$SIGN" --header "X-Github-Event: test" --header "X-GitHub-Delivery: fake" --data-binary "@$TMP_DATA_FILE" $LAMBDA_URL
 {"ok":true}        <-- Concent for Probot v10: {"message":"Received test.test"}
 ```
 
@@ -87,10 +87,15 @@ Add yours!
 
 ## Common errors
 
-| Http Code | Message                      | Description                                                                                        |
-| --------- | ---------------------------- | -------------------------------------------------------------------------------------------------- |
-| 403       | Missing Authentication Token | Bad endpoint (this one is not binded on Lambda)                                                    |
-| 500       | Internal server error        | Incorrect headers value (`X-GitHub-Delivery`, `X-GitHub-Event`, `X-Hub-Signature`) or Probot error |
+| Http Code | Message                      | Description                                                                                            |
+| --------- | ---------------------------- | ------------------------------------------------------------------------------------------------------ |
+| 400       | Missing required headers     | A webhook header is missing; the JSON response lists the headers and links to CloudWatch documentation |
+| 403       | Missing Authentication Token | Bad endpoint (this one is not binded on Lambda)                                                        |
+| 500       | Internal server error        | Incorrect header values or a Probot error                                                              |
+
+Webhooks require `X-GitHub-Delivery`, `X-GitHub-Event`, and a SHA-256
+signature. Use `X-Hub-Signature-256`; a SHA-256 signature in
+`X-Hub-Signature` is also accepted as a fallback.
 
 ## Probot v11 migration key points
 
